@@ -1,0 +1,18 @@
+# Architecture
+Next.js App Router and strict TypeScript. Shared layout and server-rendered pages, with client islands for motion and interaction. Tailwind and shadcn/ui primitives. Sample catalog is static and public. No personal data is required in the foundation.
+
+## Planned boundaries
+Browser → authenticated Next route handlers → validated domain services → provider adapters. Verify Supabase sessions, owner IDs, file signatures, size and quotas before processing. Apply shared per-user rate limits, bounded timeouts and sanitized errors. Keep provider keys in server environment variables.
+Supabase Postgres stores garments, outfits, outfit items, wear events, purchases, consent records and preview jobs. Enforce owner RLS including join tables. Private Storage paths start with owner UUID. Use short-lived signed reads and cascade deletion to derivatives and provider assets. Test cross-account denial.
+Gemini returns schema-validated tags and outfits. Reject foreign IDs. Compute the documented weighted index deterministically from normalized garment features. Clothsy adapter exposes capabilities, submit, status and deletion only as verified. Begin with a visibly simulated adapter until official docs and credentials are available. Gate submission on adult verification and consent. Store no model images in logs.
+Deploy on Vercel after checks, isolated staging secrets, migrations and integration tests.
+
+## Virtual Studio (Clothsy AI)
+The `/studio` page and `/api/studio` route integrate the official `clothsy-ai` SDK (`https://api.clothsyai.fabricvton.com/api/v1`) with `CLOTHSY_API_KEY` kept strictly server-side. Verified capabilities: JPEG/PNG images up to 4 MB, single-garment try-on per request (no `category` or multi-garment layering field in `clothsy-ai` v1), mandatory `consent: true`, and automatic 24-hour expiration on uploaded images and result URLs (no programmatic provider `DELETE` endpoint exists in v1).
+
+`POST /api/studio` and `GET /api/studio` require an authenticated Supabase session, verify same-origin headers, enforce `reserve_ai()` rate limiting, verify adult 18+ consent, validate magic bytes, resolve garments server-side from `public/` samples or owner-scoped Supabase storage, and bind try-on polling tokens via HMAC-SHA256 to the owner UUID. Saved looks and uploaded photos are isolated per profile in browser storage (`idb-keyval`) with immediate deletion controls. No model images are logged.
+
+## Wardrobe and recommendations
+useLibrary loads either browser IndexedDB or the signed-in user's revisioned wardrobe row. Garment images use owner-prefixed private Storage and temporary object URLs. Guest data stays separate. The client uses Supabase's anonymous key and user JWT under RLS. The server-only Gemini route verifies a Supabase user, validates input with Zod, reserves a database-backed quota and validates every returned ID against the submitted catalog. Local styling ranks category choices using prompt and preference keywords. It always spends zero. No Gemini request runs unless the user chooses it.
+
+The prototype purchase score sums 40 points times compatible fraction of other categories, five points per three-piece combination up to 30, 15 points for all seasons or four for one, and 15 less five per duplicate down to zero. Unknown colors allow a match. Neutral, matching color or matching style and compatible season determine pairings. A duplicate shares a category and color, name or pattern/style pair. Only explicit skipped purchases enter analytics. Distinct confirmed dates per garment drive cost per wear. Disabling sample items hides sample data from calculations without deleting history.
