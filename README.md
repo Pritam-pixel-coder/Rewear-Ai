@@ -94,6 +94,8 @@ tests/
 ### Installation & Local Development
 
 ```bash
+git clone https://github.com/Pritam-pixel-coder/Rewear-Ai.git
+cd Rewear-Ai
 npm ci
 npm run dev
 ```
