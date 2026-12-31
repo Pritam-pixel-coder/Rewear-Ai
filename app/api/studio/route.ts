@@ -14,6 +14,7 @@ import {
   MAX_STUDIO_IMAGE_BYTES,
   validateImageBytes,
 } from "../../../lib/studio";
+import { isSafeHttpsUrl, logSecurityEvent } from "../../../lib/security";
 
 export const maxDuration = 60;
 
@@ -41,6 +42,11 @@ async function authenticate(req: Request) {
   }
   const token = req.headers.get("authorization");
   if (!token?.startsWith("Bearer ")) {
+    logSecurityEvent("auth_failed", {
+      route: "/api/studio",
+      status: 401,
+      reason: "missing_bearer",
+    });
     return { error: fail(401, "Sign in to use Virtual Studio.") };
   }
   const db = createClient(url, key, {
@@ -49,6 +55,11 @@ async function authenticate(req: Request) {
   });
   const { data } = await db.auth.getUser(token.slice(7));
   if (!data.user) {
+    logSecurityEvent("auth_failed", {
+      route: "/api/studio",
+      status: 401,
+      reason: "invalid_jwt",
+    });
     return { error: fail(401, "Sign in to use Virtual Studio.") };
   }
   return { db, user: data.user, secret };
@@ -56,6 +67,7 @@ async function authenticate(req: Request) {
 
 export async function POST(req: Request) {
   if (!isSameOrigin(req)) {
+    logSecurityEvent("origin_rejected", { route: "/api/studio", status: 403 });
     return fail(403, "This request is not allowed.");
   }
   const auth = await authenticate(req);
@@ -112,6 +124,12 @@ export async function POST(req: Request) {
     personTryOnToken
   ) {
     if (!verifyTryOnToken(personTryOnId, user.id, personTryOnToken, secret)) {
+      logSecurityEvent("authorization_denied", {
+        route: "/api/studio",
+        status: 403,
+        userId: user.id,
+        reason: "invalid_chain_token",
+      });
       return fail(403, "You do not have access to layer onto that preview.");
     }
     try {
@@ -121,8 +139,7 @@ export async function POST(req: Request) {
       if (previous.status !== "success" || !previous.resultUrl) {
         return fail(400, "Previous preview is not ready to layer.");
       }
-      const parsed = new URL(previous.resultUrl);
-      if (parsed.protocol !== "https:") {
+      if (!isSafeHttpsUrl(previous.resultUrl)) {
         return fail(400, "Previous preview URL is invalid.");
       }
       chainedPersonUrl = previous.resultUrl;
@@ -232,6 +249,11 @@ export async function POST(req: Request) {
   }
 
   if ((await db.rpc("reserve_ai")).data !== true) {
+    logSecurityEvent("rate_limited", {
+      route: "/api/studio",
+      status: 429,
+      userId: user.id,
+    });
     return fail(429, "Rate limit reached. Please wait a minute and try again.");
   }
 
@@ -260,6 +282,11 @@ export async function POST(req: Request) {
       idempotencyKey: requestId,
     });
 
+    logSecurityEvent("studio_job_created", {
+      route: "/api/studio",
+      status: 202,
+      userId: user.id,
+    });
     return json(
       {
         id: created.id,
@@ -270,9 +297,11 @@ export async function POST(req: Request) {
     );
   } catch (error) {
     const mapped = mapClothsyError(error);
-    console.error("[studio] Clothsy request failed", {
+    logSecurityEvent("upstream_error", {
+      route: "/api/studio",
       status: mapped.status,
-      code: error instanceof ClothsyError ? error.code : "UNKNOWN",
+      userId: user.id,
+      reason: error instanceof ClothsyError ? error.code : "UNKNOWN",
     });
     return fail(
       mapped.status,
@@ -285,6 +314,10 @@ export async function POST(req: Request) {
 }
 
 export async function GET(req: Request) {
+  if (!isSameOrigin(req)) {
+    logSecurityEvent("origin_rejected", { route: "/api/studio", status: 403 });
+    return fail(403, "This request is not allowed.");
+  }
   const auth = await authenticate(req);
   if ("error" in auth) return auth.error;
   const { user, secret } = auth;
@@ -297,6 +330,12 @@ export async function GET(req: Request) {
     return fail(400, "A valid try-on identifier is required.");
   }
   if (!verifyTryOnToken(id, user.id, token, secret)) {
+    logSecurityEvent("authorization_denied", {
+      route: "/api/studio",
+      status: 403,
+      userId: user.id,
+      reason: "invalid_poll_token",
+    });
     return fail(403, "You do not have access to this preview.");
   }
 
@@ -304,11 +343,10 @@ export async function GET(req: Request) {
     const tryOn = await createClothsyClient(secret, {
       maxRetries: 0,
     }).tryons.retrieve(id);
-    let safeResultUrl: string | null = null;
-    if (tryOn.resultUrl) {
-      const parsed = new URL(tryOn.resultUrl);
-      if (parsed.protocol === "https:") safeResultUrl = tryOn.resultUrl;
-    }
+    const safeResultUrl =
+      tryOn.resultUrl && isSafeHttpsUrl(tryOn.resultUrl)
+        ? tryOn.resultUrl
+        : null;
     const message =
       tryOn.status === "failed"
         ? tryOn.message ||
@@ -325,9 +363,11 @@ export async function GET(req: Request) {
     );
   } catch (error) {
     const mapped = mapClothsyError(error);
-    console.error("[studio] Clothsy poll failed", {
+    logSecurityEvent("upstream_error", {
+      route: "/api/studio",
       status: mapped.status,
-      code: error instanceof ClothsyError ? error.code : "UNKNOWN",
+      userId: user.id,
+      reason: error instanceof ClothsyError ? error.code : "UNKNOWN",
     });
     return fail(
       mapped.status,

@@ -8,20 +8,35 @@ import {
   friendlyMessage,
 } from "clothsy-ai";
 
+const DEFAULT_TOKEN_TTL_SECONDS = 24 * 60 * 60;
+
 function deriveTokenKey(secret: string) {
   return createHmac("sha256", secret)
-    .update("rewear-studio-token-v1")
+    .update("rewear-studio-token-v2")
     .digest();
+}
+
+function signTokenPayload(
+  tryOnId: string,
+  ownerId: string,
+  exp: number,
+  secret: string,
+) {
+  return createHmac("sha256", deriveTokenKey(secret))
+    .update(`${ownerId}:${tryOnId}:${exp}`)
+    .digest("base64url");
 }
 
 export function createTryOnToken(
   tryOnId: string,
   ownerId: string,
   secret: string,
+  ttlSeconds = DEFAULT_TOKEN_TTL_SECONDS,
+  nowMs = Date.now(),
 ) {
-  return createHmac("sha256", deriveTokenKey(secret))
-    .update(ownerId + ":" + tryOnId)
-    .digest("base64url");
+  const exp = Math.floor(nowMs / 1000) + ttlSeconds;
+  const sig = signTokenPayload(tryOnId, ownerId, exp, secret);
+  return `${exp}.${sig}`;
 }
 
 export function verifyTryOnToken(
@@ -29,10 +44,22 @@ export function verifyTryOnToken(
   ownerId: string,
   token: string,
   secret: string,
+  nowMs = Date.now(),
 ) {
   if (!token) return false;
-  const expected = Buffer.from(createTryOnToken(tryOnId, ownerId, secret));
-  const actual = Buffer.from(token);
+  const dot = token.indexOf(".");
+  if (dot <= 0) return false;
+  const expStr = token.slice(0, dot);
+  const sig = token.slice(dot + 1);
+  if (!/^\d+$/.test(expStr) || !sig) return false;
+  const exp = Number(expStr);
+  if (!Number.isSafeInteger(exp) || exp < Math.floor(nowMs / 1000)) {
+    return false;
+  }
+  const expected = Buffer.from(
+    signTokenPayload(tryOnId, ownerId, exp, secret),
+  );
+  const actual = Buffer.from(sig);
   if (expected.length !== actual.length) return false;
   return timingSafeEqual(expected, actual);
 }

@@ -1,5 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { z } from "zod";
+import { isSameOrigin } from "../../../lib/clothsy";
+import { logSecurityEvent } from "../../../lib/security";
 const label = z.string().max(40);
 const piece = z.object({
   id: z.string().max(64),
@@ -28,26 +30,69 @@ const look = z.object({
   ids: z.array(z.string()).min(1).max(5),
   reason: z.string().max(600),
 });
+function json(body: object, status: number) {
+  return Response.json(body, {
+    status,
+    headers: { "Cache-Control": "no-store" },
+  });
+}
 function fail(status: number) {
-  return Response.json({ error: "Suggestion unavailable" }, { status });
+  return json({ error: "Suggestion unavailable" }, status);
 }
 export async function POST(req: Request) {
+  if (!isSameOrigin(req)) {
+    logSecurityEvent("origin_rejected", { route: "/api/ai", status: 403 });
+    return fail(403);
+  }
+  if (!req.headers.get("content-type")?.toLowerCase().includes("application/json")) {
+    logSecurityEvent("validation_failed", {
+      route: "/api/ai",
+      status: 415,
+      reason: "invalid_content_type",
+    });
+    return fail(415);
+  }
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL,
     key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
     secret = process.env.GEMINI_API_KEY;
   if (!url || !key || !secret) return fail(503);
   const token = req.headers.get("authorization");
-  if (!token?.startsWith("Bearer ")) return fail(401);
+  if (!token?.startsWith("Bearer ")) {
+    logSecurityEvent("auth_failed", {
+      route: "/api/ai",
+      status: 401,
+      reason: "missing_bearer",
+    });
+    return fail(401);
+  }
   if (Number(req.headers.get("content-length") ?? Infinity) > 4150000)
     return fail(413);
+  let userId: string | undefined;
   try {
     const db = createClient(url, key, {
       global: { headers: { Authorization: token } },
       auth: { persistSession: false },
     });
-    if (!(await db.auth.getUser(token.slice(7))).data.user) return fail(401);
+    const authUser = (await db.auth.getUser(token.slice(7))).data.user;
+    if (!authUser) {
+      logSecurityEvent("auth_failed", {
+        route: "/api/ai",
+        status: 401,
+        reason: "invalid_jwt",
+      });
+      return fail(401);
+    }
+    userId = authUser.id;
     const parsed = input.safeParse(await req.json());
-    if (!parsed.success) return fail(400);
+    if (!parsed.success) {
+      logSecurityEvent("validation_failed", {
+        route: "/api/ai",
+        status: 400,
+        userId,
+        reason: "schema_mismatch",
+      });
+      return fail(400);
+    }
     const value = parsed.data;
     let parts;
     if ("image" in value) {
@@ -81,7 +126,14 @@ export async function POST(req: Request) {
             JSON.stringify(value),
         },
       ];
-    if ((await db.rpc("reserve_ai")).data !== true) return fail(429);
+    if ((await db.rpc("reserve_ai")).data !== true) {
+      logSecurityEvent("rate_limited", {
+        route: "/api/ai",
+        status: 429,
+        userId,
+      });
+      return fail(429);
+    }
     const primary = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
     const candidates = [
       ...new Set([
@@ -119,13 +171,31 @@ export async function POST(req: Request) {
         break;
       }
     }
-    if (!response?.ok) return fail(502);
+    if (!response?.ok) {
+      logSecurityEvent("upstream_error", {
+        route: "/api/ai",
+        status: 502,
+        userId,
+        reason: "gemini_failed",
+      });
+      return fail(502);
+    }
     const parsedJson = JSON.parse(
       (await response.json()).candidates[0].content.parts[0].text,
     );
     const result = Array.isArray(parsedJson) ? parsedJson[0] : parsedJson;
-    if ("image" in value) return Response.json(tags.parse(result));
+    if ("image" in value) {
+      const validatedTags = tags.parse(result);
+      logSecurityEvent("ai_request_ok", {
+        route: "/api/ai",
+        status: 200,
+        userId,
+        reason: "tag_image",
+      });
+      return json(validatedTags, 200);
+    }
     const outfit = look.parse(result);
+    if (new Set(outfit.ids).size !== outfit.ids.length) return fail(502);
     const categories = outfit.ids.map(
       (id) => value.items.find((p) => p.id === id)?.category,
     );
@@ -134,8 +204,20 @@ export async function POST(req: Request) {
       new Set(categories).size !== categories.length
     )
       return fail(502);
-    return Response.json(outfit);
+    logSecurityEvent("ai_request_ok", {
+      route: "/api/ai",
+      status: 200,
+      userId,
+      reason: "suggest_outfit",
+    });
+    return json(outfit, 200);
   } catch {
+    logSecurityEvent("upstream_error", {
+      route: "/api/ai",
+      status: 502,
+      userId,
+      reason: "exception",
+    });
     return fail(502);
   }
 }

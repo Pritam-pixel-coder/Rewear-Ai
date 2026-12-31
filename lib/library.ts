@@ -31,7 +31,7 @@ let cachedLibrary: {
   revision: number;
   urls: Map<string, string>;
 } | null = null;
-function clearLibraryCache() {
+export function clearLibraryCache() {
   if (!cachedLibrary) return;
   cachedLibrary.urls.forEach((url) => URL.revokeObjectURL(url));
   cachedLibrary = null;

@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { db, useLibrary } from "../lib/library";
+import { clearLibraryCache, db, useLibrary } from "../lib/library";
 import { Button } from "./ui/button";
 import Link from "next/link";
 export default function Account({ settings }: { settings: boolean }) {
@@ -70,7 +70,10 @@ export default function Account({ settings }: { settings: boolean }) {
             onClick={async () => {
               const result = await db!.auth.signOut();
               if (result.error) say("Sign-out failed. Please retry.");
-              else location.replace("/");
+              else {
+                clearLibraryCache();
+                location.replace("/");
+              }
             }}
           >
             Sign out
