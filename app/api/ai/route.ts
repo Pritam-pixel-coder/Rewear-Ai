@@ -83,7 +83,14 @@ export async function POST(req: Request) {
       ];
     if ((await db.rpc("reserve_ai")).data !== true) return fail(429);
     const primary = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
-    const candidates = [...new Set([primary, "gemini-2.5-flash-lite"])];
+    const candidates = [
+      ...new Set([
+        primary,
+        "gemini-3.1-flash-lite",
+        "gemini-3-flash-preview",
+        "gemini-flash-lite-latest",
+      ]),
+    ];
     let response: Response | null = null;
     for (const model of candidates) {
       response = await fetch(
@@ -103,12 +110,20 @@ export async function POST(req: Request) {
           signal: AbortSignal.timeout(20000),
         },
       );
-      if (response.ok || response.status !== 503) break;
+      if (
+        response.ok ||
+        (response.status !== 503 &&
+          response.status !== 404 &&
+          response.status !== 429)
+      ) {
+        break;
+      }
     }
     if (!response?.ok) return fail(502);
-    const result = JSON.parse(
+    const parsedJson = JSON.parse(
       (await response.json()).candidates[0].content.parts[0].text,
     );
+    const result = Array.isArray(parsedJson) ? parsedJson[0] : parsedJson;
     if ("image" in value) return Response.json(tags.parse(result));
     const outfit = look.parse(result);
     const categories = outfit.ids.map(

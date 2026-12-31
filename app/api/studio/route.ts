@@ -138,6 +138,8 @@ export async function POST(req: Request) {
   let garmentType: "image/jpeg" | "image/png" | null = null;
   let garmentTitle = "Garment";
 
+  const isCandidate = form.get("isCandidate") === "true";
+  const candidateTitle = form.get("garmentTitle");
   const sample = samples.find((item) => item.id === garmentId);
   if (sample) {
     garmentTitle = sample.name;
@@ -150,6 +152,26 @@ export async function POST(req: Request) {
     } catch {
       return fail(404, "Selected sample garment could not be loaded.");
     }
+  } else if (isCandidate) {
+    const uploadedGarment = form.get("garment");
+    if (
+      !(uploadedGarment instanceof Blob) ||
+      uploadedGarment.size === 0 ||
+      uploadedGarment.size > MAX_STUDIO_IMAGE_BYTES
+    ) {
+      return fail(400, "Candidate garment must be a JPEG or PNG under 4 MB.");
+    }
+    const candidateBytes = new Uint8Array(await uploadedGarment.arrayBuffer());
+    const detected = validateImageBytes(candidateBytes);
+    if (!detected) {
+      return fail(415, "Candidate garment must be a valid JPEG or PNG.");
+    }
+    garmentBytes = candidateBytes;
+    garmentType = detected;
+    garmentTitle =
+      typeof candidateTitle === "string" && candidateTitle.trim()
+        ? candidateTitle.trim().slice(0, 60)
+        : "Potential purchase";
   } else {
     const { data: wardrobeRow, error: wardrobeErr } = await db
       .from("wardrobes")

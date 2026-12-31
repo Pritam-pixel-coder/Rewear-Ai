@@ -45,6 +45,8 @@ export type TryOnResult = {
 
 export type SubmitTryOnInput = {
   garmentId: string;
+  garmentTitle?: string;
+  isCandidate?: boolean;
   person?: Blob;
   personJob?: TryOnJob;
   garment?: Blob;
@@ -127,6 +129,10 @@ export function validateImageBytes(
 
 export function looksStorageKey(owner: string) {
   return "rewear.studio.looks.v1." + (owner || "local");
+}
+
+export function candidateStorageKey(owner: string) {
+  return "rewear.studio.candidate.v1." + (owner || "local");
 }
 
 export function isExpiredLook(expiresAt: string, now = Date.now()) {
@@ -253,6 +259,12 @@ export const clothsyProvider: StudioProvider = {
         input.garment,
         input.garment.type === "image/png" ? "garment.png" : "garment.jpg",
       );
+    }
+    if (input.isCandidate) {
+      form.append("isCandidate", "true");
+      if (input.garmentTitle) {
+        form.append("garmentTitle", input.garmentTitle.slice(0, 60));
+      }
     }
     form.append("adultConsent", "true");
     form.append("requestId", input.requestId);
@@ -384,7 +396,12 @@ export type FitSequenceStep = {
 export async function runFitSequence(
   provider: StudioProvider,
   params: {
-    items: readonly { id: string; name: string; garment?: Blob }[];
+    items: readonly {
+      id: string;
+      name: string;
+      isCandidate?: boolean;
+      garment?: Blob;
+    }[];
     person: Blob;
     adultConsent: boolean;
     accessToken: string;
@@ -413,6 +430,8 @@ export async function runFitSequence(
       provider,
       {
         garmentId: item.id,
+        garmentTitle: item.isCandidate ? item.name : undefined,
+        isCandidate: item.isCandidate,
         person: previousJob ? undefined : params.person,
         personJob: previousJob,
         garment: item.garment,

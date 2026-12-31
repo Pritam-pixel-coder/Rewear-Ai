@@ -12,10 +12,11 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { samples } from "../lib/catalog";
+import { samples, type Piece } from "../lib/catalog";
 import { db, useLibrary } from "../lib/library";
 import {
   STUDIO_CAPABILITIES,
+  candidateStorageKey,
   clothsyProvider,
   isExpiredLook,
   looksStorageKey,
@@ -45,6 +46,7 @@ function blobToDataUrl(blob: Blob): Promise<string> {
 export default function Studio() {
   const consentId = useId();
   const { pieces, owner, ready, error: libraryError } = useLibrary();
+  const [candidatePiece, setCandidatePiece] = useState<Piece | null>(null);
   const [selectedId, setSelectedId] = useState("");
   const [fitIds, setFitIds] = useState<string[]>([]);
   const [combineMode, setCombineMode] = useState(false);
@@ -70,25 +72,32 @@ export default function Studio() {
   const personUrlRef = useRef("");
 
   const storageKey = useMemo(() => looksStorageKey(owner), [owner]);
+  const allPieces = useMemo(
+    () =>
+      candidatePiece && !pieces.some((p) => p.id === candidatePiece.id)
+        ? [candidatePiece, ...pieces]
+        : pieces,
+    [candidatePiece, pieces],
+  );
   const fitPieces = useMemo(() => {
     if (!fitIds.length) return [];
     const matched = fitIds
-      .map((id) => pieces.find((piece) => piece.id === id))
-      .filter((piece): piece is (typeof pieces)[number] => Boolean(piece));
+      .map((id) => allPieces.find((piece) => piece.id === id))
+      .filter((piece): piece is (typeof allPieces)[number] => Boolean(piece));
     return orderFitPieces(matched);
-  }, [fitIds, pieces]);
+  }, [fitIds, allPieces]);
 
   const displayedCatalog = useMemo(
-    () => (scope === "fit" && fitPieces.length > 1 ? fitPieces : pieces),
-    [scope, fitPieces, pieces],
+    () => (scope === "fit" && fitPieces.length > 1 ? fitPieces : allPieces),
+    [scope, fitPieces, allPieces],
   );
 
   const activePiece = useMemo(
     () =>
-      pieces.find((piece) => piece.id === selectedId) ??
+      allPieces.find((piece) => piece.id === selectedId) ??
       fitPieces[0] ??
-      pieces[0],
-    [pieces, fitPieces, selectedId],
+      allPieces[0],
+    [allPieces, fitPieces, selectedId],
   );
 
   const busy =
@@ -99,15 +108,36 @@ export default function Studio() {
   useEffect(() => {
     if (!ready || initializedQuery.current) return;
     initializedQuery.current = true;
-    queueMicrotask(() => {
-      const requested = parseFitIds(location.search).filter((id) =>
-        pieces.some((piece) => piece.id === id),
+    void (async () => {
+      const search = location.search;
+      const params = new URLSearchParams(search);
+      const candidateId = params.get("candidate");
+      let loadedCandidate: Piece | null = null;
+      if (candidateId) {
+        try {
+          const stored = await get<Piece | undefined>(
+            candidateStorageKey(owner),
+          );
+          if (stored && stored.id === candidateId) {
+            loadedCandidate = stored;
+            setCandidatePiece(stored);
+          }
+        } catch {
+          // Ignore storage read failure and proceed with wardrobe items.
+        }
+      }
+      const catalog =
+        loadedCandidate && !pieces.some((p) => p.id === loadedCandidate!.id)
+          ? [loadedCandidate, ...pieces]
+          : pieces;
+      const requested = parseFitIds(search).filter((id) =>
+        catalog.some((piece) => piece.id === id),
       );
       if (requested.length > 1) {
         const ordered = orderFitPieces(
           requested
-            .map((id) => pieces.find((piece) => piece.id === id))
-            .filter((piece): piece is (typeof pieces)[number] => Boolean(piece)),
+            .map((id) => catalog.find((piece) => piece.id === id))
+            .filter((piece): piece is Piece => Boolean(piece)),
         );
         setFitIds(ordered.map((piece) => piece.id));
         setCombineMode(true);
@@ -121,8 +151,8 @@ export default function Studio() {
         setScope("all");
         setSelectedId(requested[0]);
       }
-    });
-  }, [ready, pieces]);
+    })();
+  }, [ready, owner, pieces]);
 
   useEffect(() => {
     let live = true;
@@ -279,6 +309,7 @@ export default function Studio() {
 
     try {
       const isSample = sampleIds.has(activePiece.id);
+      const isCandidate = candidatePiece?.id === activePiece.id;
       const garmentFallback = isSample
         ? undefined
         : await preparePhotoBlob(activePiece.src, controller.signal);
@@ -287,6 +318,8 @@ export default function Studio() {
         clothsyProvider,
         {
           garmentId: activePiece.id,
+          garmentTitle: isCandidate ? activePiece.name : undefined,
+          isCandidate,
           person: baseJob ? undefined : personBlob,
           personJob: baseJob ?? undefined,
           garment: garmentFallback,
@@ -347,6 +380,7 @@ export default function Studio() {
         fitPieces.map(async (piece) => ({
           id: piece.id,
           name: piece.name,
+          isCandidate: candidatePiece?.id === piece.id,
           garment: sampleIds.has(piece.id)
             ? undefined
             : await preparePhotoBlob(piece.src, controller.signal),
@@ -398,7 +432,7 @@ export default function Studio() {
     resultUrl && saved.some((entry) => entry.resultUrl === resultUrl),
   );
   const displayedPiece =
-    pieces.find((p) => p.id === resultGarmentId) ?? activePiece;
+    allPieces.find((p) => p.id === resultGarmentId) ?? activePiece;
   const displayedIsSample = displayedPiece
     ? sampleIds.has(displayedPiece.id)
     : false;
@@ -519,7 +553,11 @@ export default function Studio() {
                     </span>
                     <small className="text-[11px] leading-tight">
                       {piece.category}
-                      {sampleIds.has(piece.id) ? " · Sample" : ""}
+                      {sampleIds.has(piece.id)
+                        ? " · Sample"
+                        : candidatePiece?.id === piece.id
+                          ? " · New item"
+                          : ""}
                     </small>
                   </div>
                 ))}
@@ -720,7 +758,7 @@ export default function Studio() {
                       onClick={() => setScope("all")}
                       className="rounded-full border border-stone-300 px-3 py-1 text-xs aria-pressed:bg-forest aria-pressed:text-white aria-pressed:border-forest"
                     >
-                      All wardrobe ({pieces.length})
+                      All wardrobe ({allPieces.length})
                     </button>
                   </div>
                 )}
@@ -791,9 +829,11 @@ export default function Studio() {
                     <span className="block font-medium leading-snug">
                       {piece.name}
                     </span>
-                    {isSample && (
+                    {isSample ? (
                       <small className="text-[11px]">Sample piece</small>
-                    )}
+                    ) : candidatePiece?.id === piece.id ? (
+                      <small className="text-[11px]">Potential purchase</small>
+                    ) : null}
                     {selected && (
                       <Check
                         size={20}

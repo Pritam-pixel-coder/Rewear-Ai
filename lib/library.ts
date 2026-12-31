@@ -1,7 +1,7 @@
 "use client";
 import { createClient } from "@supabase/supabase-js";
 import { get, set } from "idb-keyval";
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { samples, type Piece } from "./catalog";
 const url = process.env.NEXT_PUBLIC_SUPABASE_URL,
   key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
@@ -25,6 +25,17 @@ const empty: Library = {
   style: "",
   nickname: "",
 };
+let cachedLibrary: {
+  owner: string;
+  state: Library;
+  revision: number;
+  urls: Map<string, string>;
+} | null = null;
+function clearLibraryCache() {
+  if (!cachedLibrary) return;
+  cachedLibrary.urls.forEach((url) => URL.revokeObjectURL(url));
+  cachedLibrary = null;
+}
 export function today() {
   const d = new Date();
   return new Date(+d - d.getTimezoneOffset() * 60000)
@@ -40,10 +51,20 @@ export function useLibrary() {
     lock = useRef(false);
   useEffect(() => {
     let live = true;
-    const urls: string[] = [];
     async function load() {
-      const uid = (await db?.auth.getSession())?.data.session?.user.id;
+      const uid = (await db?.auth.getSession())?.data.session?.user.id ?? "";
+      if (cachedLibrary && cachedLibrary.owner === uid) {
+        revision.current = cachedLibrary.revision;
+        if (live) {
+          save(cachedLibrary.state);
+          user(uid);
+          enable(true);
+        }
+        return;
+      }
+      if (cachedLibrary && cachedLibrary.owner !== uid) clearLibraryCache();
       let state: Library;
+      const urls = new Map<string, string>();
       if (db && uid) {
         const { data, error } = await db
           .from("wardrobes")
@@ -53,29 +74,40 @@ export function useLibrary() {
         if (error) throw error;
         revision.current = data?.revision ?? 0;
         state = { ...empty, demo: false, ...data?.data };
-        for (const item of state.items) {
-          if (!live) return;
-          const result = await db.storage
-            .from("garments")
-            .download(uid + "/" + item.id);
-          if (!live) return;
-          if (result.error) throw result.error;
-          item.src = URL.createObjectURL(result.data);
-          urls.push(item.src);
-        }
-      } else state = { ...empty, ...(await get("wardrobe")) };
-      if (live) {
-        save(state);
-        user(uid ?? "");
-        enable(true);
+        const itemsWithSrc = await Promise.all(
+          state.items.map(async (item) => {
+            const result = await db!.storage
+              .from("garments")
+              .download(uid + "/" + item.id);
+            if (result.error) throw result.error;
+            const objectUrl = URL.createObjectURL(result.data);
+            urls.set(item.id, objectUrl);
+            return { ...item, src: objectUrl };
+          }),
+        );
+        state = { ...state, items: itemsWithSrc };
+      } else {
+        state = { ...empty, ...(await get("wardrobe")) };
       }
+      if (!live) {
+        urls.forEach((url) => URL.revokeObjectURL(url));
+        return;
+      }
+      cachedLibrary = {
+        owner: uid,
+        state,
+        revision: revision.current,
+        urls,
+      };
+      save(state);
+      user(uid);
+      enable(true);
     }
     load().catch(() =>
       report("Could not open your wardrobe. Check storage and reload."),
     );
     return () => {
       live = false;
-      urls.forEach((url) => URL.revokeObjectURL(url));
     };
   }, []);
   async function update(next: Library) {
@@ -119,6 +151,16 @@ export function useLibrary() {
         if (removed.length && (await bucket.remove(removed)).error)
           warning = "Item removed but private image cleanup failed.";
       } else await set("wardrobe", next);
+      if (cachedLibrary && cachedLibrary.owner === owner) {
+        cachedLibrary.state = next;
+        cachedLibrary.revision = revision.current;
+        for (const [id, url] of cachedLibrary.urls) {
+          if (!next.items.some((item) => item.id === id)) {
+            URL.revokeObjectURL(url);
+            cachedLibrary.urls.delete(id);
+          }
+        }
+      }
       save(next);
       report(warning);
       return true;
@@ -131,13 +173,17 @@ export function useLibrary() {
       lock.current = false;
     }
   }
+  const pieces = useMemo(
+    () => [...lib.items, ...(lib.demo ? samples : [])],
+    [lib.items, lib.demo],
+  );
   return {
     lib,
     update,
     error,
     ready,
     owner,
-    pieces: [...lib.items, ...(lib.demo ? samples : [])],
+    pieces,
   };
 }
 export async function ask(payload: object) {

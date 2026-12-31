@@ -5,7 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useLibrary, today } from "../lib/library";
 import { Fields, attributes } from "./fields";
-import { motion, useReducedMotion } from "framer-motion";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import {
   Plus,
   ArrowRight,
@@ -15,6 +15,8 @@ import {
   Heart,
   X,
   Search,
+  ScanLine,
+  ShoppingBag,
 } from "lucide-react";
 import { Button } from "./ui/button";
 
@@ -59,12 +61,26 @@ export default function Dashboard({
   const { lib, update, ready, error, owner, pieces } = useLibrary();
   const [date, stamp] = useState(""),
     [index, select] = useState(0),
+    [direction, setDirection] = useState(1),
+    [paused, setPaused] = useState(false),
     [filter, choose] = useState("All"),
     [query, search] = useState("");
   const [panel, show] = useState<"add" | "look" | Piece>("add");
   const dialog = useRef<HTMLDialogElement>(null);
   const motionOff = useReducedMotion();
   const look = looks[index];
+  function goTo(nextIndex: number, dir: number) {
+    setDirection(dir);
+    select((nextIndex + looks.length) % looks.length);
+  }
+  useEffect(() => {
+    if (wardrobe || paused) return;
+    const timer = setInterval(() => {
+      setDirection(1);
+      select((current) => (current + 1) % looks.length);
+    }, 3500);
+    return () => clearInterval(timer);
+  }, [wardrobe, paused]);
   useEffect(() => {
     queueMicrotask(() =>
       stamp(
@@ -113,51 +129,139 @@ export default function Dashboard({
       </div>
       {error && <p role="alert">{error}</p>}
       {!wardrobe && (
-        <section className="hero" aria-label="Daily inspiration">
-          <motion.div
-            className="photo"
-            key={index}
-            initial={{ opacity: motionOff ? 1 : 0.65 }}
-            animate={{ opacity: 1 }}
+        <div className="bento">
+          <section
+            className="hero"
+            aria-label="Daily inspiration"
+            onFocusCapture={() => setPaused(true)}
+            onBlurCapture={() => setPaused(false)}
           >
-            <Image
-              src={"/" + look.image + ".jpg"}
-              fill
-              priority
-              sizes="(max-width:800px) 100vw, 55vw"
-              alt={look.pieces.join(", ")}
-            />
-          </motion.div>
-          <div className="copy">
-            <div className="label flex gap-2 items-center">
-              <Sparkles size={18} />
-              Outfit of the day
-            </div>
-            <h2 aria-live="polite">{look.title}</h2>
-            <p>{look.summary}</p>
-            <Button onClick={() => open("look")}>
-              View outfit <ArrowRight size={17} />
-            </Button>
-          </div>
-          <div className="controls">
-            {[-1, 1].map((d) => (
-              <Button
-                key={d}
-                aria-label={d === 1 ? "Next outfit" : "Previous outfit"}
-                variant="ghost"
-                onClick={() =>
-                  select((index + d + looks.length) % looks.length)
+            <AnimatePresence mode="wait" initial={false}>
+              <motion.div
+                className="photo"
+                key={look.image}
+                initial={
+                  motionOff ? { opacity: 1 } : { opacity: 0.2, scale: 1.04 }
                 }
+                animate={{ opacity: 1, scale: 1 }}
+                exit={
+                  motionOff ? { opacity: 1 } : { opacity: 0.2, scale: 0.99 }
+                }
+                transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
               >
-                {d === 1 ? (
-                  <ChevronRight size={19} />
-                ) : (
-                  <ChevronLeft size={19} />
-                )}
+                <Image
+                  src={"/" + look.image + ".jpg"}
+                  fill
+                  priority
+                  sizes="(max-width:800px) 100vw, 55vw"
+                  alt={look.pieces.join(", ")}
+                />
+              </motion.div>
+            </AnimatePresence>
+            <div className="copy">
+              <div className="label flex gap-2 items-center">
+                <Sparkles size={18} />
+                Outfit of the day
+              </div>
+              <AnimatePresence mode="wait" initial={false}>
+                <motion.div
+                  key={look.image}
+                  initial={
+                    motionOff
+                      ? { opacity: 1 }
+                      : { opacity: 0, x: direction * 20 }
+                  }
+                  animate={{ opacity: 1, x: 0 }}
+                  exit={
+                    motionOff
+                      ? { opacity: 1 }
+                      : { opacity: 0, x: direction * -16 }
+                  }
+                  transition={{ duration: 0.38, ease: [0.22, 1, 0.36, 1] }}
+                >
+                  <h2 aria-live="polite">{look.title}</h2>
+                  <p>{look.summary}</p>
+                </motion.div>
+              </AnimatePresence>
+              <Button onClick={() => open("look")}>
+                View outfit <ArrowRight size={17} />
               </Button>
-            ))}
+            </div>
+            <div className="controls items-center">
+              <div
+                className="flex gap-1.5 mr-2"
+                role="group"
+                aria-label="Choose outfit"
+              >
+                {looks.map((item, i) => (
+                  <button
+                    key={item.image}
+                    type="button"
+                    aria-label={"Show " + item.title}
+                    aria-pressed={i === index}
+                    onClick={() => goTo(i, i >= index ? 1 : -1)}
+                    className={
+                      "h-2 rounded-full transition-all duration-300 " +
+                      (i === index
+                        ? "w-6 bg-forest"
+                        : "w-2 bg-forest/30 hover:bg-forest/55")
+                    }
+                  />
+                ))}
+              </div>
+              {[-1, 1].map((d) => (
+                <Button
+                  key={d}
+                  aria-label={d === 1 ? "Next outfit" : "Previous outfit"}
+                  variant="ghost"
+                  onClick={() => goTo(index + d, d)}
+                >
+                  {d === 1 ? (
+                    <ChevronRight size={19} />
+                  ) : (
+                    <ChevronLeft size={19} />
+                  )}
+                </Button>
+              ))}
+            </div>
+          </section>
+
+          <div className="bento-side">
+            <div className="bento-stat">
+              <p className="label">Your atelier</p>
+              <div className="bento-metrics">
+                <div>
+                  <strong>{pieces.length}</strong>
+                  <span>Pieces</span>
+                </div>
+                <div>
+                  <strong>{lib.favorites.length}</strong>
+                  <span>Favorites</span>
+                </div>
+                <div>
+                  <strong>{lib.events.filter((e) => e.worn).length}</strong>
+                  <span>Worn</span>
+                </div>
+              </div>
+              <Link href="/stylist" className="bento-link">
+                Plan a look with AI Stylist <ArrowRight size={15} />
+              </Link>
+            </div>
+
+            <div className="bento-shortcuts">
+              <Link href="/studio" className="bento-tile">
+                <ScanLine size={20} />
+                <strong>Virtual Studio</strong>
+                <span>Try on & combine styles</span>
+              </Link>
+              <Link href="/shopping" className="bento-tile">
+                <ShoppingBag size={20} />
+                <strong>Purchase Advisor</strong>
+                <span>Score before you buy</span>
+              </Link>
+            </div>
           </div>
-        </section>
+        </div>
       )}
       <section>
         {!wardrobe ? (

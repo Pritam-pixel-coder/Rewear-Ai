@@ -1,6 +1,8 @@
 "use client";
 import Photo from "./photo";
 import { useState } from "react";
+import { set as idbSet } from "idb-keyval";
+import { candidateStorageKey } from "../lib/studio";
 import Image from "next/image";
 import Link from "next/link";
 import { ask, useLibrary, today } from "../lib/library";
@@ -13,20 +15,29 @@ export function Outfit({
   items,
   closet,
   plan = true,
+  candidate,
 }: {
   items: Piece[];
   closet: Closet;
   plan?: boolean;
+  candidate?: Piece;
 }) {
-  const studioItems = items.filter((p) =>
-    closet.pieces.some((owned) => owned.id === p.id),
+  const studioItems = items.filter(
+    (p) =>
+      closet.pieces.some((owned) => owned.id === p.id) ||
+      (candidate && p.id === candidate.id),
   );
+  const candidateQuery =
+    candidate && studioItems.some((p) => p.id === candidate.id)
+      ? "&candidate=" + encodeURIComponent(candidate.id)
+      : "";
   const studioHref =
     studioItems.length > 1
       ? "/studio?items=" +
-        studioItems.map((p) => encodeURIComponent(p.id)).join(",")
+        studioItems.map((p) => encodeURIComponent(p.id)).join(",") +
+        candidateQuery
       : studioItems.length === 1
-        ? "/studio?item=" + encodeURIComponent(studioItems[0].id)
+        ? "/studio?item=" + encodeURIComponent(studioItems[0].id) + candidateQuery
         : "";
   const [done, set] = useState(false);
   return (
@@ -220,15 +231,41 @@ export function Advisor({ closet }: { closet: Closet }) {
               !["image/png", "image/webp", "image/jpeg"].includes(file.type)
             )
               throw Error();
-            const bmp = await createImageBitmap(file);
-            bmp.close();
-            const reader = new FileReader();
-            const src = await new Promise<string>((ok, fail) => {
-              reader.onload = () => ok(String(reader.result));
-              reader.onerror = fail;
-              reader.readAsDataURL(file);
+            const bmp = await createImageBitmap(file, {
+              imageOrientation: "from-image",
             });
-            set({ ...attributes(data), src, id: crypto.randomUUID() });
+            const scale = Math.min(1, 1024 / Math.max(bmp.width, bmp.height));
+            const canvas = document.createElement("canvas");
+            canvas.width = Math.max(1, Math.round(bmp.width * scale));
+            canvas.height = Math.max(1, Math.round(bmp.height * scale));
+            const ctx = canvas.getContext("2d");
+            let src: string;
+            if (ctx) {
+              ctx.fillStyle = "#fff";
+              ctx.fillRect(0, 0, canvas.width, canvas.height);
+              ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+              bmp.close();
+              src = canvas.toDataURL("image/jpeg", 0.82);
+            } else {
+              bmp.close();
+              const reader = new FileReader();
+              src = await new Promise<string>((ok, fail) => {
+                reader.onload = () => ok(String(reader.result));
+                reader.onerror = fail;
+                reader.readAsDataURL(file);
+              });
+            }
+            const nextCandidate: Piece = {
+              ...attributes(data),
+              src,
+              id: crypto.randomUUID(),
+            };
+            try {
+              await idbSet(candidateStorageKey(owner), nextCandidate);
+            } catch {
+              // Still allow local compatibility evaluation if storage is blocked.
+            }
+            set(nextCandidate);
             warn("");
           } catch {
             warn("Select a valid JPG, PNG or WebP up to 4 MB.");
@@ -303,7 +340,12 @@ export function Advisor({ closet }: { closet: Closet }) {
           {result.combos.map((set, i) => (
             <div className="card" key={i}>
               <h2>Combination {i + 1}</h2>
-              <Outfit items={set} closet={closet} plan={false} />
+              <Outfit
+                items={set}
+                closet={closet}
+                plan={false}
+                candidate={candidate}
+              />
             </div>
           ))}
         </div>

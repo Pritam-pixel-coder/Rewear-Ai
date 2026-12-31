@@ -2,14 +2,26 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useRef } from "react";
-import { Menu, X, ChevronRight } from "lucide-react";
+import { Menu, X, Settings } from "lucide-react";
 import { routes } from "./routes";
+
+const shortNames: Record<string, string> = {
+  dashboard: "Home",
+  wardrobe: "Wardrobe",
+  stylist: "Stylist",
+  studio: "Studio",
+  shopping: "Advisor",
+  revival: "Revival",
+  calendar: "Calendar",
+  analytics: "Analytics",
+};
+
 function Brand() {
   return (
     <Link className="brand" href="/">
       <svg
-        width="40"
-        height="40"
+        width="32"
+        height="32"
         viewBox="0 0 44 44"
         fill="none"
         stroke="currentColor"
@@ -28,60 +40,99 @@ function Brand() {
     </Link>
   );
 }
+
 export default function Sidebar() {
-  const path = usePathname(),
-    ref = useRef<HTMLDialogElement>(null);
+  const path = usePathname();
+  const ref = useRef<HTMLDialogElement>(null);
   const close = () => ref.current?.close();
-  const content = (
-    <div
-      className="rail"
-      onClick={(e) => {
-        if ((e.target as HTMLElement).closest("a")) close();
-      }}
-    >
-      <Brand />
-      <nav aria-label="Main">
-        {routes.slice(0, 9).map(({ slug, name, icon: Icon }, i) => (
-          <div key={slug}>
-            {[2, 6, 8].includes(i) && <hr />}
-            <Link
-              href={"/" + slug}
-              aria-current={
-                path === "/" + slug || (!i && path === "/") ? "page" : undefined
-              }
-            >
-              <Icon size={19} />
-              {name}
-            </Link>
-          </div>
-        ))}
-      </nav>
-      <Link href="/login" className="profile">
-        <span>RW</span>
-        <div>
-          My account<small>Profile & sign-in</small>
-        </div>
-        <ChevronRight size={16} />
-      </Link>
-    </div>
-  );
+  const primaryRoutes = routes.slice(0, 8);
+
   return (
     <>
-      <aside>{content}</aside>
-      <header>
-        <Brand />
-        <button
-          aria-label="Open navigation"
-          onClick={() => ref.current?.showModal()}
-        >
-          <Menu />
-        </button>
-      </header>
+      <div className="topbar-wrap">
+        <header className="topbar">
+          <Brand />
+          <nav className="topbar-nav" aria-label="Main">
+            {primaryRoutes.map(({ slug, name }, i) => (
+              <Link
+                key={slug}
+                href={"/" + slug}
+                aria-current={
+                  path === "/" + slug || (!i && path === "/")
+                    ? "page"
+                    : undefined
+                }
+              >
+                {shortNames[slug] ?? name}
+              </Link>
+            ))}
+          </nav>
+          <div className="topbar-actions">
+            <Link
+              href="/settings"
+              className="topbar-icon"
+              aria-label="Settings"
+              aria-current={path === "/settings" ? "page" : undefined}
+            >
+              <Settings size={17} />
+            </Link>
+            <Link href="/login" className="topbar-profile" aria-label="My account">
+              <span>RW</span>
+              <strong>Account</strong>
+            </Link>
+            <button
+              type="button"
+              className="topbar-menu"
+              aria-label="Open navigation"
+              onClick={() => ref.current?.showModal()}
+            >
+              <Menu size={20} />
+            </button>
+          </div>
+        </header>
+      </div>
+
       <dialog className="drawer" ref={ref}>
-        <button aria-label="Close navigation" onClick={close}>
-          <X />
+        <button
+          type="button"
+          className="drawer-close"
+          aria-label="Close navigation"
+          onClick={close}
+        >
+          <X size={20} />
         </button>
-        {content}
+        <div
+          className="rail"
+          onClick={(e) => {
+            if ((e.target as HTMLElement).closest("a")) close();
+          }}
+        >
+          <Brand />
+          <nav aria-label="Mobile navigation">
+            {routes.slice(0, 9).map(({ slug, name, icon: Icon }, i) => (
+              <div key={slug}>
+                {[2, 6, 8].includes(i) && <hr />}
+                <Link
+                  href={"/" + slug}
+                  aria-current={
+                    path === "/" + slug || (!i && path === "/")
+                      ? "page"
+                      : undefined
+                  }
+                >
+                  <Icon size={19} />
+                  {name}
+                </Link>
+              </div>
+            ))}
+          </nav>
+          <Link href="/login" className="profile">
+            <span>RW</span>
+            <div>
+              My account<small>Profile & sign-in</small>
+            </div>
+          </Link>
+        </div>
       </dialog>
     </>
   );

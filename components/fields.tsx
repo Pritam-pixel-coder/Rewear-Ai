@@ -42,12 +42,37 @@ export function Fields({
                 return set("Select a garment photo under 4 MB first.");
               set("Analyzing…");
               try {
-                const reader = new FileReader();
-                const image = await new Promise((ok, fail) => {
-                  reader.onload = () => ok(reader.result);
-                  reader.onerror = fail;
-                  reader.readAsDataURL(photo);
-                });
+                let image: string;
+                try {
+                  const bitmap = await createImageBitmap(photo, {
+                    imageOrientation: "from-image",
+                  });
+                  const scale = Math.min(
+                    1,
+                    1024 / Math.max(bitmap.width, bitmap.height),
+                  );
+                  const canvas = document.createElement("canvas");
+                  canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+                  canvas.height = Math.max(
+                    1,
+                    Math.round(bitmap.height * scale),
+                  );
+                  const ctx = canvas.getContext("2d");
+                  if (!ctx) throw Error();
+                  ctx.fillStyle = "#fff";
+                  ctx.fillRect(0, 0, canvas.width, canvas.height);
+                  ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+                  bitmap.close();
+                  image = canvas.toDataURL("image/jpeg", 0.85);
+                } catch {
+                  if (photo.size > 2900000) throw Error();
+                  const reader = new FileReader();
+                  image = await new Promise<string>((ok, fail) => {
+                    reader.onload = () => ok(String(reader.result));
+                    reader.onerror = fail;
+                    reader.readAsDataURL(photo);
+                  });
+                }
                 const tags = await ask({ image });
                 if (!tags) throw Error();
                 for (const key of [
